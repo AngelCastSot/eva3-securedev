@@ -9,7 +9,9 @@ pipeline {
   }
 
   environment {
-    APP_DIR   = "${params.APP_DIR}"
+    // En la 1ª ejecución Jenkins aún no registra los parámetros: se usa un valor por defecto
+    APP_DIR   = "${params.APP_DIR ?: 'app'}"
+    ZAP_MODE  = "${params.ZAP_MODE ?: 'baseline'}"
     IMAGE     = "securedev-app:${env.BUILD_NUMBER}"
     CONTAINER = 'securedev-app'
     NETWORK   = 'evanet'
@@ -33,12 +35,26 @@ pipeline {
     // ===================== CONSTRUCCIÓN =====================
     stage('Build') {
       steps {
+        sh '''
+          set -e
+          echo "== Diagnóstico =="
+          echo "APP_DIR=$APP_DIR | workspace=$(pwd)"
+          ls -la
+          for cmd in python3 docker git; do
+            command -v $cmd >/dev/null || { echo "ERROR: falta '$cmd' en el contenedor de Jenkins (reconstruir: docker compose up -d --build jenkins)"; exit 1; }
+          done
+          python3 -m venv --help >/dev/null 2>&1 || { echo "ERROR: falta python3-venv"; exit 1; }
+          docker version --format '{{.Server.Version}}' || { echo "ERROR: Jenkins no accede al socket de Docker"; exit 1; }
+          [ -f "$APP_DIR/requirements-dev.txt" ] || { echo "ERROR: no existe $APP_DIR/requirements-dev.txt"; exit 1; }
+        '''
         dir("${env.APP_DIR}") {
           sh '''
+            set -e
             python3 --version
+            rm -rf .venv
             python3 -m venv .venv
-            .venv/bin/pip install --quiet --upgrade pip
-            .venv/bin/pip install --quiet -r requirements-dev.txt
+            .venv/bin/pip install --upgrade pip
+            .venv/bin/pip install -r requirements-dev.txt
           '''
         }
         sh 'docker build -t $IMAGE ./$APP_DIR'
